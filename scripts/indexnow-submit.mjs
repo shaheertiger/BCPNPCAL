@@ -8,6 +8,13 @@
 // Usage:
 //   node scripts/indexnow-submit.mjs            # submit all sitemap URLs
 //   node scripts/indexnow-submit.mjs <url> ...  # submit only the given URLs
+//   node scripts/indexnow-submit.mjs --urls-file docs/indexnow-removed-2026-12-03.txt
+//                                               # submit the URLs/paths listed in a file
+//   node scripts/indexnow-submit.mjs --since <sha> [<url> ...]
+//                                               # also submit URLs REMOVED since <sha> (deleted pages)
+//   add --dry-run to any of these to print the list without submitting
+// Removed URLs (now 404/410/301) are never in the sitemap, but Bing keeps recrawling them until
+// IndexNow is told (Bing Webmaster, Dec 3 2026: "Notify IndexNow of dead links").
 //
 // Prerequisite: the key file public/<KEY>.txt must already be deployed at
 //   https://bcpnpcalculator.ca/<KEY>.txt
@@ -16,6 +23,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { execFileSync } from 'node:child_process';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const ROOT = path.resolve(__dirname, '..');
@@ -62,13 +70,53 @@ async function submitBatch(urlList) {
   return { status: res.status, text };
 }
 
+// Pages deleted since <sha>: src/pages/**/*.astro|md files mapped to their URLs (dynamic routes skipped).
+function removedSince(since) {
+  const out = execFileSync('git', ['diff', '--name-status', since, 'HEAD', '--', 'src/pages'], { cwd: ROOT, encoding: 'utf8' });
+  const urls = [];
+  for (const line of out.split('\n')) {
+    const m = line.match(/^(D|R\d*)\s+src\/pages\/(\S+?)\.(astro|md|mdx)(\s|$)/);
+    if (!m || m[2].includes('[')) continue;
+    const p = ('/' + m[2]).replace(/\/index$/, '') || '/';
+    urls.push(`https://${HOST}${p}`);
+  }
+  return urls;
+}
+
+function toUrl(s) {
+  const t = s.trim();
+  if (t.startsWith('https://')) return t;
+  if (t.startsWith('/')) return `https://${HOST}${t}`;
+  return null;
+}
+
 async function main() {
-  const cliUrls = process.argv.slice(2);
-  const urls = cliUrls.length ? cliUrls : readSitemapUrls();
+  const args = process.argv.slice(2);
+  const cliUrls = [];
+  let listMode = false;
+  for (let i = 0; i < args.length; i++) {
+    if (args[i] === '--urls-file') {
+      listMode = true;
+      for (const l of fs.readFileSync(args[++i], 'utf-8').split('\n')) { const u = toUrl(l); if (u) cliUrls.push(u); }
+    } else if (args[i] === '--since') {
+      listMode = true;
+      const removed = removedSince(args[++i]);
+      console.log(`${removed.length} page(s) removed since ${args[i]}`);
+      cliUrls.push(...removed);
+    } else if (args[i] !== '--dry-run') cliUrls.push(args[i]);
+  }
+  const urls = cliUrls.length || listMode ? [...new Set(cliUrls)] : readSitemapUrls();
 
   if (!urls.length) {
+    if (listMode) { console.log('No URLs to submit.'); return; }
     console.error('No URLs to submit.');
     process.exit(1);
+  }
+
+  if (args.includes('--dry-run')) {
+    console.log(`Dry run: ${urls.length} URL(s) would be submitted:`);
+    for (const u of urls) console.log(`  ${u}`);
+    return;
   }
 
   console.log(`Submitting ${urls.length} URL(s) to ${ENDPOINT}`);
