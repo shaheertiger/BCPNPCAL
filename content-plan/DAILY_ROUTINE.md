@@ -168,7 +168,8 @@ The sitemap is generated automatically. Don't edit it.
 3. Merge the PR (merge commit) once the build has passed. If the build fails and you can't fix it,
    leave the PR open and say why in the PR description.
 4. Optional, after merging: once the deploy is live, submit the new URLs to IndexNow with
-   `node scripts/indexnow-submit.mjs <url> ...`.
+   `node scripts/indexnow-submit.mjs <url> ...`. If the run deleted or renamed a page, add
+   `--since <sha before your PR>` so the removed URLs are submitted too (Bing wants dead links notified).
 
 ## 8. Report
 
